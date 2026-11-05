@@ -1,0 +1,54 @@
+{
+  "upstream_tag": "v0.4.23",
+  "upstream_release": "https://github.com/zilliztech/memsearch/releases/tag/v0.4.23",
+  "updated_at": "2026-10-30T05:37:07.647618+00:00",
+  "update_policy": "Manual updates only; preserve local raw capture and external SessionEnd hook.",
+  "local_patch": "When plugins.codex.summarize.enabled=false, capture the user prompt and first 800 reply characters without invoking a model; keep maintenance enabled according to its existing settings.",
+  "unchanged_session_end": "~/.local/share/memsearch/local-hooks/session-end.py",
+  "backup": "~/.codex/backups/memsearch-selective-update-20261030-133259",
+  "runtime_files": [
+    {
+      "path": "~/.local/share/memsearch/codex-plugin/hooks/common.sh",
+      "upstream_file": "plugins/codex/hooks/common.sh",
+      "sha256": "c05f66375e890f4397b3d233aaa03727e6e008b1ee466a648b9e9e0c47570fae"
+    },
+    {
+      "path": "~/.local/share/memsearch/codex-plugin/scripts/parse-rollout.sh",
+      "upstream_file": "plugins/codex/scripts/parse-rollout.sh",
+      "sha256": "9165321d72b49fb7b5da37d99865bac1bab7a4e2fb6925821ecaba4998b109cd"
+    },
+    {
+      "path": "~/.local/share/memsearch/codex-plugin/scripts/maintenance-runner.py",
+      "upstream_file": "plugins/codex/scripts/maintenance-runner.py",
+      "sha256": "8c9b1c41ed6d0eb69380dd25314526d2fc6787cf6ade079b0faa1dc9c54bffb4"
+    },
+    {
+      "path": "~/.local/share/memsearch/_shared/scripts/maintenance-runner.py",
+      "upstream_file": "plugins/_shared/scripts/maintenance-runner.py",
+      "sha256": "8c9b1c41ed6d0eb69380dd25314526d2fc6787cf6ade079b0faa1dc9c54bffb4"
+    },
+    {
+      "path": "~/.local/share/memsearch/codex-plugin/hooks/user-prompt-submit.sh",
+      "upstream_file": "plugins/codex/hooks/user-prompt-submit.sh",
+      "sha256": "0917cd2a40998fcb116cd178077fd0c0f0a84897c0dbacd392ff4155319bd03f"
+    },
+    {
+      "path": "~/.local/share/memsearch/codex-plugin/hooks/session-start.sh",
+      "upstream_file": "plugins/codex/hooks/session-start.sh",
+      "sha256": "c21cda20d442a16d1c108c8098f83f11a767dd711860a72dff1bf1129c6f77bf"
+    },
+    {
+      "path": "~/.local/share/memsearch/codex-plugin/hooks/stop.sh",
+      "upstream_file": "plugins/codex/hooks/stop.sh",
+      "sha256": "739d4ceb8e442219a21fa92a4fd4976bea5b4209f410069e58c8a13108c89b24"
+    }
+  ],
+  "validation": {
+    "upstream_and_local_tests_passed": 115,
+    "real_cli_raw_capture": "passed",
+    "model_calls": 0,
+    "installed_stop_hook": "passed",
+    "production_memory_search": "passed",
+    "configuration_preserved": true
+  }
+}
