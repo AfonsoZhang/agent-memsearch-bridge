@@ -102,3 +102,62 @@ python3 ~/.local/share/memsearch/local-hooks/verify.py
 ```
 
 All tests run in isolated temporary directories with simulated model/CLI stubs and never touch live Milvus databases or external APIs.
+
+---
+
+## Antigravity (`agy`) Configuration Reference
+
+### 1. Lifecycle Hooks (`~/.agents/hooks.json`)
+
+```json
+{
+  "memsearch": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ~/.local/share/memsearch/antigravity-plugin/hooks.py SessionStart",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ~/.local/share/memsearch/antigravity-plugin/hooks.py PreInvocation",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ~/.local/share/memsearch/antigravity-plugin/hooks.py Stop",
+        "timeout": 30
+      }
+    ]
+  }
+}
+```
+
+### 2. Cross-Agent Skill Discovery (`~/.agents/skills.json`)
+
+Mounts `~/.codex/skills` into Antigravity without creating duplicate directories inside `~/.agents/skills/` (which Codex would otherwise load twice):
+
+```json
+{
+  "entries": [
+    {
+      "path": "~/.codex/skills",
+      "exclude": ["\\.system", "gscloud-api"]
+    }
+  ]
+}
+```
+
+---
+
+## Acknowledgements & Upstream Notice
+
+This project builds upon [**MemSearch (`zilliztech/memsearch`)**](https://github.com/zilliztech/memsearch) by Zilliz. Full credit goes to the MemSearch authors and maintainers for the underlying Markdown-first + Milvus/ONNX hybrid memory engine, CLI, and baseline Codex/Claude Code plugin scripts included under [`codex-plugin/`](./codex-plugin) and [`_shared/`](./_shared).
+
+**Note to Upstream Maintainers (`zilliztech/memsearch`)**:
+- If the upstream MemSearch team prefers that these bundled runtime scripts and multi-agent extensions not be hosted as a standalone public repository, I am happy to take down or archive this repository immediately upon request — provided that the **Google Antigravity (`agy`) plugin/hook integration** and cross-agent bridge improvements are merged into upstream `zilliztech/memsearch` with **collaborator** access / credit granted.
+- **致上游 `zilliztech/memsearch` 维护团队**：本项目基于官方 MemSearch 构建并扩展了 Google Antigravity (`agy`) 生命周期钩子适配层与 Claude Code / Codex / AGY 三端配置同步桥接。若上游团队不希望本仓库单独公开托管，只需将 Antigravity (`agy`) 适配配置并入官方仓库并授予项目 **Collaborator** 权限，本人愿意随时配合下架本独立仓库。
