@@ -1,0 +1,10 @@
+{
+  "owner": "AfonsoZhang",
+  "update_policy": "manual only; no remote or marketplace subscription",
+  "runtime": "Linux / WSL, Python 3.10+ with pidfd support",
+  "hook": "session-end.py",
+  "configuration": "~/.codex/hooks.json",
+  "backup": "~/.codex/backups/memsearch-local-hooks-20261025-135308",
+  "scope": "MemSearch integration, not Codex built-in memories",
+  "behavior": "Stop only recorded matching MemSearch watch/index PIDs; capture and maintenance stay in the native Stop hook; no global process sweep"
+}
