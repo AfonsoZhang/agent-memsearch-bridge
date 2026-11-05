@@ -6,34 +6,61 @@ Unified configuration, skill/MCP routing, and **MemSearch** persistent memory br
 
 ## Architecture
 
+### Configuration bridge
+
+`bridge.py status` audits all three agents; `sync` previews changes and `sync --apply` writes them. Each configuration type has its own sync direction:
+
 ```mermaid
 flowchart TB
-    subgraph Agents["Three Coding Agents (Same Workspace)"]
-        CC["Claude Code<br/>(~/.claude)"]
-        CX["Codex CLI<br/>(~/.codex)"]
-        AG["Antigravity (AGY)<br/>(~/.agents & ~/.gemini/config)"]
-    end
+    B["bridge.py<br/>Audit · Preview · Apply"]
+    B --> R["Rules<br/>AGENTS.md → CLAUDE.md"]
+    B --> S["Skills<br/>Shared links + AGY manifest"]
+    B --> M["MCP servers<br/>Codex → AGY by default"]
+    B --> H["Hooks<br/>Register AGY lifecycle adapter"]
 
-    subgraph Bridge["bridge.py — 4-Pillar Config & Memory Sync"]
-        R["1. Rules<br/>CLAUDE.md ↔ AGENTS.md"]
-        S["2. Skills<br/>~/.claude/skills ↔ ~/.codex/skills ↔ ~/.agents/skills<br/>+ .agents/skills.json"]
-        M["3. MCP Servers<br/>~/.claude.json ↔ ~/.codex/config.toml ↔ ~/.gemini/config/mcp_config.json"]
-        H["4. Lifecycle Hooks<br/>SessionStart / Prompt / Stop / SessionEnd"]
-    end
-
-    subgraph Memory["Shared MemSearch Layer (~/.local/share/memsearch)"]
-        AD["antigravity-plugin/hooks.py<br/>(AGY protojson adapter)"]
-        CP["codex-plugin/hooks/*.sh<br/>(Stable hook runtime)"]
-        LH["local-hooks/<br/>session-end.py | update_notice.py | verify.py"]
-        CL["cleanup/<br/>run-if-due.sh → cleanup.sh → distill.py"]
-        DB[("<project>/.memsearch/memory/YYYY-MM-DD.md<br/>+ Milvus Lite (~/.memsearch/milvus.db)")]
-    end
-
-    CC & CX & AG <--> Bridge
-    H --> AD & CP & LH & CL
-    AD --> CP & LH & CL
-    CP & CL --> DB
+    classDef bridge fill:#eef2ff,stroke:#6366f1,color:#312e81
+    classDef config fill:#f8fafc,stroke:#94a3b8,color:#0f172a
+    class B bridge
+    class R,S,M,H config
 ```
+
+### Shared memory flow
+
+Agents working in the same project share Markdown memory and a project-scoped search collection. The hooks capture turns; agents use `memory-recall` to retrieve relevant history when needed.
+
+```mermaid
+flowchart TB
+    subgraph Entry["Agent integration"]
+        CC["Claude Code"] --> UP["Upstream MemSearch plugin"]
+        CX["Codex CLI"] --> RT["Codex hook runtime"]
+        AG["Antigravity · AGY"] --> AD["AGY adapter<br/>Events + transcripts"]
+        AD -->|reuse| RT
+    end
+
+    subgraph Store["Shared project memory · .memsearch/"]
+        MD["Markdown journals<br/>Source of truth"]
+        IX[("Milvus index<br/>Project collection")]
+        MD -->|index| IX
+    end
+
+    UP -->|capture| MD
+    RT -->|capture| MD
+    IX --> Q["Recall on demand<br/>memory-recall: search / expand"]
+
+    MD -.->|periodic| CL["cleanup/<br/>Weekly digests + archived originals"]
+    CL -->|index digests| IX
+
+    classDef agent fill:#eef2ff,stroke:#6366f1,color:#312e81
+    classDef runtime fill:#f8fafc,stroke:#94a3b8,color:#0f172a
+    classDef memory fill:#ecfdf5,stroke:#10b981,color:#064e3b
+    classDef maintenance fill:#fffbeb,stroke:#d97706,color:#78350f
+    class CC,CX,AG agent
+    class UP,RT,AD runtime
+    class MD,IX,Q memory
+    class CL maintenance
+```
+
+Solid arrows show runtime calls or data flow; the dashed arrow shows periodic maintenance. Session start also injects a recent-memory preview. Local helpers handle process cleanup and update notices; `verify.py` validates the setup offline. See the [hook mapping](#three-platform-hook-mapping) for lifecycle details.
 
 ---
 
