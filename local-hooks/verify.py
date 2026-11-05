@@ -326,6 +326,8 @@ def check_antigravity_capture(ctx):
     agy_hooks_py = BASE / "antigravity-plugin/hooks.py"
     require(agy_hooks_py.is_file(), "Antigravity hook adapter is missing")
     ast.parse(agy_hooks_py.read_text(), filename=str(agy_hooks_py))
+    command([sys.executable, str(BASE / "local-hooks/test_agy_hooks.py")],
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE":"1"})
     with tempfile.TemporaryDirectory(prefix="verify-memsearch-agy-") as directory:
         fixture = Fixture(directory, ctx)
         prompt = "<USER_REQUEST>\n验证 Antigravity 记忆钩子与三端互通\n</USER_REQUEST>"
@@ -355,7 +357,7 @@ def check_antigravity_capture(ctx):
         text = fixture.journal()
         require("- User asked: 验证 Antigravity 记忆钩子与三端互通" in text, "AGY question was not saved")
         require("- Codex: 三端记忆已互通。" in text, "AGY reply was not saved")
-    return "AGY PreInvocation deduplication and Stop transcript capture passed"
+    return "AGY startup deadline regressions, PreInvocation deduplication and Stop capture passed"
 
 
 def check_three_way_bridge(ctx):

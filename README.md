@@ -136,6 +136,8 @@ All tests run in isolated temporary directories with simulated model/CLI stubs a
 
 ### 1. Lifecycle Hooks (`~/.agents/hooks.json`)
 
+`SessionStart` shares a 27-second internal budget across project lookup and all subhooks, leaving headroom under AGY's 30-second timeout. Each subhook is capped by the remaining budget; when it expires, later steps are skipped and any memory context already loaded is returned.
+
 ```json
 {
   "memsearch": {

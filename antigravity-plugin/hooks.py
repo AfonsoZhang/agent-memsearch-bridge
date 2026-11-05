@@ -22,6 +22,9 @@ MEMSEARCH_SHARE = Path.home() / ".local/share/memsearch"
 CODEX_HOOKS_DIR = MEMSEARCH_SHARE / "codex-plugin/hooks"
 CLEANUP_SCRIPT = MEMSEARCH_SHARE / "cleanup/run-if-due.sh"
 UPDATE_NOTICE_SCRIPT = MEMSEARCH_SHARE / "local-hooks/update_notice.py"
+# AGY gives SessionStart 30 seconds. Share one budget across project lookup
+# and all subhooks, leaving time to serialize and deliver the result.
+SESSION_START_BUDGET_SECONDS = 27.0
 
 USER_REQUEST_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
 
@@ -98,7 +101,7 @@ def extract_user_request(raw_text: str) -> str:
     return raw_text.strip()
 
 
-def run_json_subhook(cmd: list[str], *, cwd: Path, stdin_obj: dict, env: dict[str, str], timeout: int) -> dict:
+def run_json_subhook(cmd: list[str], *, cwd: Path, stdin_obj: dict, env: dict[str, str], timeout: float) -> dict:
     try:
         res = subprocess.run(
             cmd,
@@ -124,22 +127,29 @@ def handle_session_start(payload: dict) -> dict:
     if os.environ.get("MEMSEARCH_DISABLE") == "1":
         return {}
 
+    deadline = time.monotonic() + SESSION_START_BUDGET_SECONDS
+
+    def remaining_timeout(limit: float) -> float:
+        return max(0.0, min(limit, deadline - time.monotonic()))
+
     env = ensure_user_path()
     project_dir = resolve_project_dir(payload)
     env["MEMSEARCH_PROJECT_DIR"] = str(project_dir)
 
     session_start_sh = CODEX_HOOKS_DIR / "session-start.sh"
     codex_out = {}
-    if session_start_sh.is_file():
+    timeout = remaining_timeout(25)
+    if session_start_sh.is_file() and timeout > 0:
         codex_out = run_json_subhook(
             ["bash", str(session_start_sh)],
             cwd=project_dir,
             stdin_obj={"cwd": str(project_dir)},
             env=env,
-            timeout=25,
+            timeout=timeout,
         )
 
-    if CLEANUP_SCRIPT.is_file():
+    timeout = remaining_timeout(5)
+    if CLEANUP_SCRIPT.is_file() and timeout > 0:
         try:
             subprocess.run(
                 ["bash", str(CLEANUP_SCRIPT)],
@@ -148,20 +158,21 @@ def handle_session_start(payload: dict) -> dict:
                 stderr=subprocess.DEVNULL,
                 cwd=str(project_dir),
                 env=env,
-                timeout=5,
+                timeout=timeout,
                 check=False,
             )
         except Exception:
             pass
 
     notice_out = {}
-    if UPDATE_NOTICE_SCRIPT.is_file():
+    timeout = remaining_timeout(5)
+    if UPDATE_NOTICE_SCRIPT.is_file() and timeout > 0:
         notice_out = run_json_subhook(
             [sys.executable, str(UPDATE_NOTICE_SCRIPT), "agy"],
             cwd=project_dir,
             stdin_obj={"hook_event_name": "SessionStart"},
             env=env,
-            timeout=5,
+            timeout=timeout,
         )
 
     status_parts = []
