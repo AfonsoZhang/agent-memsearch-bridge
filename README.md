@@ -85,7 +85,7 @@ Official **MemSearch** ships plugins for Claude Code and Codex CLI, but:
 | [`antigravity-plugin/hooks.py`](./antigravity-plugin/hooks.py) | Antigravity (`agy`) lifecycle hook adapter (`SessionStart`, turn-deduplicated `PreInvocation`, and `Stop` transcript parser). |
 | [`codex-plugin/`](./codex-plugin) | Stable-path MemSearch hook runtime (`session-start.sh`, `user-prompt-submit.sh`, `stop.sh`, `common.sh`, `derive-collection.sh`) with zero-model-call raw capture support when `plugins.codex.summarize.enabled = false`. |
 | [`local-hooks/session-end.py`](./local-hooks/session-end.py) | Linux/WSL `pidfd`-verified `SessionEnd` cleanup hook that terminates only recorded `memsearch watch/index` processes for the current project. |
-| [`local-hooks/update_notice.py`](./local-hooks/update_notice.py) | Non-blocking background CI status checker for the tracked MemSearch fork across `codex`, `claude`, and `agy`. |
+| [`local-hooks/update_notice.py`](./local-hooks/update_notice.py) | Background update checker for `AfonsoZhang/agent-memsearch-bridge` (`main`) across `codex`, `claude`, and `agy`, using the local Git HEAD as its baseline. |
 | [`local-hooks/verify.py`](./local-hooks/verify.py) | 10-group offline verification suite (`verify-memsearch`) testing configuration, timeouts, syntax, Codex/Claude/AGY capture, process scope isolation, exit cleanup, and the 3-way bridge. |
 | [`cleanup/`](./cleanup) | 7-day gated memory maintenance (`run-if-due.sh` → `cleanup.sh` → `distill.py`): distills logs older than 14 days into weekly digests (`memory/digest/`) and moves raw logs to `.memsearch/archive/`. |
 
@@ -123,6 +123,14 @@ python3 ~/.local/share/memsearch/bridge.py sync --apply
 ```
 
 ### 3. Run the 10-Group Offline Verification Suite
+
+Update notices track this bridge project, including its bundled Codex runtime,
+AGY adapter, local hooks, and cleanup scripts. They do not track MemSearch CLI
+or Claude marketplace releases. New commits without configured CI are explicitly
+reported as unverified; configured workflows must succeed for the checked commit
+before a notice claims CI passed. Local modifications are preserved: the checker
+never pulls, installs, or runs validation automatically. Notice state is stored in
+`~/.local/state/agent-memsearch-bridge-notice/`, separately from the old fork cache.
 
 ```bash
 python3 ~/.local/share/memsearch/local-hooks/verify.py

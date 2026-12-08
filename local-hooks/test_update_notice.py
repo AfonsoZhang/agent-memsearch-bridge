@@ -11,93 +11,104 @@ spec = importlib.util.spec_from_file_location("ci_notice", Path(__file__).with_n
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 HEAD, BASE = "a" * 40, "b" * 40
-LOCAL = {"cli": {"version": "0.4.23", "baseline": "v0.4.23"},
-         "codex": {"baseline": "v0.4.23"}, "claude": {"baseline": BASE}}
+LOCAL = {"repo": m.REPO, "branch": "main", "baseline": BASE, "dirty": False}
+WORKFLOWS = [{"path": ".github/workflows/ci.yml", "name": "CI", "state": "active"}]
 
 
-def run(path="test.yml", identifier=1, conclusion="success", status="completed", sha=HEAD):
+def run(path="ci.yml", identifier=1, conclusion="success", status="completed", sha=HEAD):
     return {"id": identifier, "path": ".github/workflows/" + path, "head_sha": sha,
             "conclusion": conclusion, "status": status, "run_attempt": 1,
             "html_url": f"https://github.com/{m.REPO}/actions/runs/{identifier}"}
 
 
-def passed():
-    return [run(), run("lint.yml", 2)]
-
-
 class CIResults(unittest.TestCase):
     def test_old_sha_cannot_make_current_commit_green(self):
-        self.assertEqual(m.evaluate_ci(HEAD, [run(sha=BASE), run("lint.yml", 2, sha=BASE)])["state"], "pending")
+        self.assertEqual(m.evaluate_ci(HEAD, [run(sha=BASE)], WORKFLOWS)["state"], "pending")
 
     def test_new_failed_run_overrides_old_success(self):
-        result = m.evaluate_ci(HEAD, passed() + [run(identifier=3, conclusion="failure")])
+        result = m.evaluate_ci(HEAD, [run(), run(identifier=3, conclusion="failure")], WORKFLOWS)
         self.assertEqual(result["state"], "failed")
         self.assertIn("/3", result["url"])
 
-    def test_incomplete_missing_or_non_success_checks_are_not_green(self):
-        self.assertEqual(m.evaluate_ci(HEAD, [run()])["state"], "pending")
-        self.assertEqual(m.evaluate_ci(HEAD, [run(status="in_progress", conclusion=None), run("lint.yml", 2)])["state"], "pending")
+    def test_missing_incomplete_and_unsuccessful_runs_are_not_green(self):
+        self.assertEqual(m.evaluate_ci(HEAD, [], WORKFLOWS)["state"], "pending")
+        self.assertEqual(m.evaluate_ci(HEAD, [run(status="in_progress", conclusion=None)], WORKFLOWS)["state"], "pending")
         for conclusion in ["failure", "cancelled", "timed_out", "action_required", "skipped", "neutral"]:
             with self.subTest(conclusion=conclusion):
-                self.assertEqual(m.evaluate_ci(HEAD, [run(conclusion=conclusion), run("lint.yml", 2)])["state"], "failed")
+                self.assertEqual(m.evaluate_ci(HEAD, [run(conclusion=conclusion)], WORKFLOWS)["state"], "failed")
 
-    def test_platform_ci_blocks_but_document_deployment_is_separate(self):
-        self.assertEqual(m.evaluate_ci(HEAD, passed() + [run("codex-macos.yml", 3, "failure")])["state"], "failed")
-        self.assertEqual(m.evaluate_ci(HEAD, passed() + [run("docs.yml", 3, "failure")])["state"], "passed")
+    def test_no_workflows_is_not_ci_success(self):
+        self.assertEqual(m.evaluate_ci(HEAD, [], [])["state"], "no_ci")
+        disabled = [{**WORKFLOWS[0], "state": "disabled_manually"}]
+        self.assertEqual(m.evaluate_ci(HEAD, [run()], disabled)["state"], "no_ci")
 
-    def test_failed_sync_blocks_old_success(self):
-        self.assertEqual(m.evaluate_ci(HEAD, passed(), run("sync-upstream.yml", 5, "failure"))["state"], "sync_failed")
-
-    def fetch(self, paths, moved=False, ci_runs=None):
+    def fetch(self, paths, moved=False, ci_runs=None, workflows=WORKFLOWS, comparison_status="ahead"):
         heads = iter([HEAD, "c" * 40 if moved else HEAD])
-        comparisons = []
-        ci_runs = passed() if ci_runs is None else ci_runs
+        ci_runs = [run()] if ci_runs is None else ci_runs
 
         def fake(endpoint, select=None):
+            self.assertTrue(endpoint.startswith(f"repos/{m.REPO}/"))
+            self.assertNotIn("sync-upstream", endpoint)
             if endpoint.endswith("git/ref/heads/main"):
                 return {"object": {"sha": next(heads)}}
+            if "actions/workflows?" in endpoint:
+                return {"total_count": len(workflows), "workflows": workflows}
             if "actions/runs?" in endpoint:
                 self.assertIn("head_sha=" + HEAD, endpoint)
                 return {"total_count": len(ci_runs), "workflow_runs": ci_runs}
-            if "sync-upstream.yml/runs?" in endpoint:
-                return {"workflow_runs": [run("sync-upstream.yml", 5)]}
-            if "/commits/" in endpoint:
-                return {"sha": BASE}
             if "/compare/" in endpoint:
-                comparisons.append(endpoint)
-                return {"behind_by": 0, "files": [p if isinstance(p, dict) else {"filename": p} for p in paths]}
+                self.assertIn(BASE + "..." + HEAD, endpoint)
+                return {"status": comparison_status, "behind_by": int(comparison_status in {"diverged", "behind"}),
+                        "files": [p if isinstance(p, dict) else {"filename": p} for p in paths]}
             raise AssertionError(endpoint)
 
         with patch.object(m, "api", side_effect=fake):
-            report = m.fetch_report(LOCAL)
-        self.assertEqual(len(comparisons), 1, "Identical installed baselines should share one comparison")
-        return report
+            return m.fetch_report(LOCAL)
 
-    def test_ci_or_document_only_changes_do_not_request_installation(self):
-        report = self.fetch([".github/workflows/sync-upstream.yml", "README.md"])
-        self.assertEqual(report["state"], "current")
+    def test_installed_head_does_not_report_updates_or_need_ci(self):
+        with patch.object(m, "api", return_value={"object": {"sha": BASE}}) as api:
+            self.assertEqual(m.fetch_report(LOCAL)["state"], "current")
+        self.assertEqual(api.call_count, 1)
 
-    def test_schedule_only_commit_does_not_wait_for_intentionally_absent_ci(self):
-        report = self.fetch([".github/workflows/sync-upstream.yml"], ci_runs=[])
-        self.assertEqual(report["state"], "current")
-        self.assertEqual(report["ci_state"], "pending")
+    def test_document_changes_are_project_updates(self):
+        self.assertEqual(self.fetch(["README.md"])["components"], ["project"])
 
-    def test_runtime_change_still_requires_new_ci(self):
-        report = self.fetch(["src/memsearch/cli.py"], ci_runs=[])
-        self.assertEqual(report["state"], "pending")
+    def test_runtime_change_requires_current_ci_when_configured(self):
+        self.assertEqual(self.fetch(["bridge.py"], ci_runs=[])["state"], "pending")
 
-    def test_passed_ci_and_real_runtime_changes_request_the_right_components(self):
-        report = self.fetch(["src/memsearch/cli.py", "plugins/_shared/scripts/maintenance-runner.py"])
+    def test_no_ci_still_notifies_new_project_commits_without_claiming_success(self):
+        report = self.fetch(["bridge.py"], ci_runs=[], workflows=[])
+        self.assertEqual(report["state"], "no_ci")
+        message = m.render({**report, "checked_at": time.time()})
+        self.assertIn("未配置 CI", message)
+        self.assertNotIn("CI 已通过", message)
+
+    def test_passed_ci_and_changes_identify_bridge_components(self):
+        report = self.fetch(["bridge.py", "antigravity-plugin/hooks.py", "codex-plugin/hooks/stop.sh",
+                             "_shared/prompts/summarize.txt", "local-hooks/update_notice.py", "cleanup/cleanup.sh"])
         self.assertEqual(report["state"], "ready")
-        self.assertEqual(set(report["components"]), {"cli", "codex", "claude"})
+        self.assertEqual(set(report["components"]), {"bridge", "agy", "codex", "shared", "local", "cleanup"})
 
     def test_branch_change_during_query_rejects_snapshot(self):
         with self.assertRaisesRegex(RuntimeError, "新提交"):
-            self.fetch(["src/memsearch/cli.py"], moved=True)
+            self.fetch(["bridge.py"], moved=True)
 
-    def test_renaming_runtime_code_out_of_its_directory_still_counts(self):
-        report = self.fetch([{"filename": "archive/cli.py", "previous_filename": "src/memsearch/cli.py"}])
-        self.assertEqual(report["components"], ["cli"])
+    def test_divergence_rejected_and_local_ahead_is_current(self):
+        with self.assertRaisesRegex(RuntimeError, "分叉"):
+            self.fetch(["bridge.py"], comparison_status="diverged")
+        self.assertEqual(self.fetch([], comparison_status="behind")["state"], "current")
+
+    def test_renamed_runtime_file_counts(self):
+        report = self.fetch([{"filename": "archive/stop.sh", "previous_filename": "codex-plugin/hooks/stop.sh"}])
+        self.assertEqual(report["components"], ["codex"])
+
+    def test_old_memsearch_baselines_are_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "来源版本"):
+            m.fetch_report({"cli": {"baseline": "v0.4.23"}})
+
+    def test_dirty_checkout_warning_is_preserved(self):
+        report = self.fetch(["bridge.py"])
+        self.assertIn("未提交修改", m.render({**report, "dirty": True, "checked_at": time.time()}))
 
 
 class HookDelivery(unittest.TestCase):

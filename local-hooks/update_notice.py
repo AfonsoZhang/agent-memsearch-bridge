@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read fork CI in the background and show results in local session hooks.
+"""Track the user's bridge repository in local session hooks.
 
 SessionStart requests a refresh; UserPromptSubmit only delivers cached results.
 No model calls, local verification, installation, or scheduled local polling.
@@ -14,22 +14,21 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import quote
 import uuid
 
-REPO = "AfonsoZhang/memsearch"
-UPSTREAM = "zilliztech/memsearch"
-STATE_DIR = Path.home() / ".local/state/memsearch-ci-notice"
+REPO = "AfonsoZhang/agent-memsearch-bridge"
+BRANCH = "main"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+STATE_DIR = Path.home() / ".local/state/agent-memsearch-bridge-notice"
 CACHE_SECONDS = 300
 WORKER_SECONDS = 120
-REQUIRED = {"test.yml": "Test", "lint.yml": "Lint"}
-OPTIONAL = {"codex-macos.yml": "Codex macOS", "dsh-windows.yml": "DSH Windows"}
-NAMES = {"cli": "MemSearch CLI", "codex": "Codex 钩子", "claude": "Claude 插件", "agy": "AGY 钩子"}
+NAMES = {"bridge": "跨端配置桥接", "codex": "Codex 钩子", "agy": "AGY 钩子",
+         "shared": "共享提示词与维护脚本", "local": "本机钩子与更新检查",
+         "cleanup": "记忆清理脚本", "project": "项目文件"}
 
 
 def read_json(path, default=None):
@@ -61,27 +60,18 @@ def locked(blocking=False):
 
 
 def installation():
-    result = {}
-    binary = shutil.which("memsearch") or str(Path.home() / ".local/bin/memsearch")
-    candidates = list(Path(binary).resolve().parent.parent.glob("lib/python*/site-packages/memsearch-*.dist-info"))
-    if len(candidates) == 1:
-        info = candidates[0]
-        version = info.name.removeprefix("memsearch-").removesuffix(".dist-info")
-        direct = read_json(info / "direct_url.json", {})
-        baseline = direct.get("vcs_info", {}).get("commit_id")
-        if not baseline and re.fullmatch(r"\d+\.\d+\.\d+", version):
-            baseline = "v" + version
-        result["cli"] = {"version": version, "baseline": baseline}
-    local = read_json(Path.home() / ".local/share/memsearch/codex-plugin/local-maintenance.json", {})
-    if local:
-        result["codex"] = {"baseline": local.get("upstream_commit") or local.get("upstream_tag"),
-                           "updated_at": local.get("updated_at")}
-    registry = read_json(Path.home() / ".claude/plugins/installed_plugins.json", {})
-    users = [entry for entry in registry.get("plugins", {}).get("memsearch@memsearch-plugins", [])
-             if entry.get("scope") == "user"]
-    if len(users) == 1:
-        result["claude"] = {"version": users[0].get("version"), "baseline": users[0].get("gitCommitSha")}
-    return result
+    def git(*args):
+        process = subprocess.run(["git", "-C", str(PROJECT_ROOT), *args],
+                                 capture_output=True, text=True, timeout=2)
+        if process.returncode:
+            raise RuntimeError("无法识别本机 bridge 项目 Git 版本")
+        return process.stdout.strip()
+
+    baseline = git("rev-parse", "HEAD")
+    if not re.fullmatch(r"[0-9a-f]{40}", baseline):
+        raise RuntimeError("无法识别本机 bridge 项目提交")
+    return {"repo": REPO, "branch": BRANCH, "baseline": baseline,
+            "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
 
 
 def api(endpoint, select=None):
@@ -94,26 +84,26 @@ def api(endpoint, select=None):
     return json.loads(process.stdout)
 
 
-def evaluate_ci(sha, runs, sync=None):
+def evaluate_ci(sha, runs, workflows):
     """Never use checks for another SHA, an older run, or incomplete checks."""
-    if sync and (sync.get("status") != "completed" or sync.get("conclusion") != "success"):
-        state = "sync_pending" if sync.get("status") != "completed" else "sync_failed"
-        return {"state": state, "details": ["Sync upstream: " + str(sync.get("conclusion") or "running")],
-                "url": sync["html_url"], "run_ids": [[sync["id"], sync.get("run_attempt", 1)]]}
+    required = {w["path"]: w["name"] for w in workflows if w.get("state") == "active"}
+    if not required:
+        return {"state": "no_ci", "details": ["项目未配置启用的 CI 工作流"],
+                "url": f"https://github.com/{REPO}/commits/{BRANCH}", "run_ids": []}
     latest = {}
     for run in runs:
-        path = run.get("path", "").split("@", 1)[0].rsplit("/", 1)[-1]
-        if run.get("head_sha") == sha and path in REQUIRED | OPTIONAL:
+        path = run.get("path", "").split("@", 1)[0]
+        if run.get("head_sha") == sha and path in required:
             if path not in latest or run["id"] > latest[path]["id"]:
                 latest[path] = run
     bad = [path for path, run in latest.items()
            if run.get("status") == "completed" and run.get("conclusion") != "success"]
-    pending = [path for path in REQUIRED if path not in latest]
+    pending = [path for path in required if path not in latest]
     pending += [path for path, run in latest.items() if run.get("status") != "completed"]
     state = "failed" if bad else "pending" if pending else "passed"
     affected = bad or pending
-    details = [f"{(REQUIRED | OPTIONAL)[path]}: {latest[path].get('conclusion') or 'running'}"
-               if path in latest else f"{REQUIRED[path]}: 未启动" for path in affected]
+    details = [f"{required[path]}: {latest[path].get('conclusion') or 'running'}"
+               if path in latest else f"{required[path]}: 未启动" for path in affected]
     url = next((latest[path]["html_url"] for path in affected if path in latest),
                f"https://github.com/{REPO}/actions")
     return {"state": state, "details": details, "url": url,
@@ -121,52 +111,46 @@ def evaluate_ci(sha, runs, sync=None):
 
 
 def affects(component, path):
-    if component == "cli":
-        return path.startswith("src/") or path in {"pyproject.toml", "uv.lock"}
-    prefixes = {"codex": ("plugins/codex/", "plugins/_shared/"),
-                "claude": ("plugins/claude-code/", "plugins/_shared/", ".claude-plugin/")}
+    prefixes = {"bridge": ("bridge.py",), "codex": ("codex-plugin/",),
+                "agy": ("antigravity-plugin/",), "shared": ("_shared/",),
+                "local": ("local-hooks/",), "cleanup": ("cleanup/",)}
     return path.startswith(prefixes[component])
 
 
 def fetch_report(local):
-    sha = api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
+    baseline = local.get("baseline", "")
+    if local.get("repo") != REPO or not re.fullmatch(r"[0-9a-f]{40}", baseline):
+        raise RuntimeError("无法识别本机 bridge 项目来源版本")
+    endpoint = f"repos/{REPO}/git/ref/heads/{BRANCH}"
+    sha = api(endpoint)["object"]["sha"]
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise RuntimeError("无法识别 fork 提交")
-    page = api(f"repos/{REPO}/actions/runs?branch=main&head_sha={sha}&per_page=100")
+        raise RuntimeError("无法识别项目远端提交")
+    report = {"sha": sha, "repo": REPO, "state": "current", "components": [],
+              "details": [], "url": f"https://github.com/{REPO}/commits/{BRANCH}",
+              "dirty": local.get("dirty", False)}
+    if baseline == sha:
+        return report
+    comparison = api(f"repos/{REPO}/compare/{baseline}...{sha}")
+    if comparison.get("status") == "behind":
+        return report  # The local checkout already contains the remote commit.
+    if comparison.get("behind_by", 0) or len(comparison.get("files", [])) >= 300:
+        raise RuntimeError("本机项目与远端存在分叉或差异过多，需要人工核查")
+    paths = [path for entry in comparison.get("files", [])
+             for path in [entry["filename"], entry.get("previous_filename")] if path]
+    report["components"] = [name for name in NAMES if name != "project"
+                            and any(affects(name, path) for path in paths)] or ["project"]
+    workflows = api(f"repos/{REPO}/actions/workflows?per_page=100")
+    if workflows.get("total_count", 0) > len(workflows["workflows"]):
+        raise RuntimeError("工作流记录未完整读取，需要人工核查")
+    page = api(f"repos/{REPO}/actions/runs?branch={BRANCH}&head_sha={sha}&per_page=100")
     if page.get("total_count", 0) > len(page["workflow_runs"]):
         raise RuntimeError("CI 记录未完整读取，需要人工核查")
-    syncs = api(f"repos/{REPO}/actions/workflows/sync-upstream.yml/runs?branch=main&per_page=1")["workflow_runs"]
-    report = {"sha": sha, **evaluate_ci(sha, page["workflow_runs"], syncs[0] if syncs else None)}
+    report.update(evaluate_ci(sha, page["workflow_runs"], workflows["workflows"]))
     report["ci_state"] = report["state"]
-    if report["state"] in {"passed", "pending"}:
-        resolved, comparisons, changed = {}, {}, []
-        if not local:
-            raise RuntimeError("无法识别本机 MemSearch 安装")
-        for component, info in local.items():
-            baseline = info.get("baseline")
-            if not isinstance(baseline, str) or not re.fullmatch(r"[A-Za-z0-9._/-]+", baseline):
-                raise RuntimeError(f"无法识别本机 {NAMES[component]} 的来源版本")
-            if baseline not in resolved:
-                resolved[baseline] = baseline if re.fullmatch(r"[0-9a-f]{40}", baseline) else api(
-                    f"repos/{UPSTREAM}/commits/{quote(baseline, safe='')}", "{sha:.sha}")["sha"]
-            base_sha = resolved[baseline]
-            if base_sha not in comparisons:
-                comparison = api(f"repos/{REPO}/compare/{base_sha}...{sha}")
-                if comparison.get("behind_by", 0) or len(comparison.get("files", [])) >= 300:
-                    raise RuntimeError("本机来源与 fork 存在分叉或差异过多，需要人工核查")
-                comparisons[base_sha] = [path for entry in comparison.get("files", [])
-                                         for path in [entry["filename"], entry.get("previous_filename")]
-                                         if path]
-            if any(affects(component, path) for path in comparisons[base_sha]):
-                changed.append(component)
-        if report["state"] == "passed":
-            report["state"] = "ready" if changed else "current"
-        elif not changed:
-            # Sync/schedule-only commits intentionally need no new CI run.
-            report["state"] = "current"
-        report["components"] = changed
-    if api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"] != sha:
-        raise RuntimeError("fork 在检查期间有新提交，下次会话重新核对")
+    if report["state"] == "passed":
+        report["state"] = "ready"
+    if api(endpoint)["object"]["sha"] != sha:
+        raise RuntimeError("项目在检查期间有新提交，下次会话重新核对")
     return report
 
 
@@ -195,16 +179,19 @@ def render(report):
         return ""
     if status == "ready":
         names = "、".join(NAMES[name] for name in report["components"])
-        message = f"fork {sha} 的 CI 已通过，本机有可更新内容：{names}。更新需保留本机定制，并在更新后验证。"
+        message = f"项目 {sha} 的 CI 已通过，本机有可更新内容：{names}。更新需保留本机定制，并在更新后验证。"
+    elif status == "no_ci":
+        names = "、".join(NAMES[name] for name in report["components"])
+        message = f"项目 {sha} 有新提交：{names}。项目未配置 CI，更新前需本地验证。"
     else:
-        labels = {"failed": f"fork {sha} 的 CI 未通过，需要本地排查，暂不更新",
-                  "pending": f"fork {sha} 的 CI 尚未完成，暂不提示可更新",
-                  "sync_failed": "云端同步未通过，需要处理；此前通过的 CI 不代表新更新可用",
-                  "sync_pending": "云端正在同步，等待新提交的 CI 结果",
+        labels = {"failed": f"项目 {sha} 的 CI 未通过，需要本地排查，暂不更新",
+                  "pending": f"项目 {sha} 的 CI 尚未完成，暂不提示可更新",
                   "unknown": "暂时无法确认云端 CI 结果，暂不提示可更新"}
         message = labels[status] + "。" + "；".join(report.get("details", []))
     stamp = time.strftime("%m-%d %H:%M", time.localtime(report["checked_at"]))
-    return (f"[MemSearch] {message}\n结果时间：{stamp}；详情：{report['url']}\n"
+    if report.get("dirty"):
+        message += "本机有未提交修改，更新时需保留。"
+    return (f"[agent-memsearch-bridge] {message}\n结果时间：{stamp}；详情：{report['url']}\n"
             "此提示不自动运行本地验证或安装；是否处理由用户决定。")
 
 
@@ -271,7 +258,7 @@ def main():
         data = json.load(sys.stdin)
         event = data.get("hook_event_name", "") if isinstance(data, dict) else ""
         output = notice(args.platform, event)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
         output = {}
     print(json.dumps(output, ensure_ascii=False))
     return 0
