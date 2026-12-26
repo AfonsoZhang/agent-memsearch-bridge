@@ -83,6 +83,7 @@ if [ -n "$EFFECTIVE_COLLECTION" ]; then
   COLLECTION_HINT=" | collection: ${EFFECTIVE_COLLECTION}"
 fi
 status="[memsearch${VERSION_TAG}] embedding: ${PROVIDER}/${MODEL:-unknown} | milvus: ${MILVUS_URI:-unknown}${COLLECTION_HINT}"
+normal_status="$status"
 if [ "$CORE_COMPATIBLE" != true ]; then
   status+=" | ERROR: installed memsearch CLI is incompatible; --default-collection support is required"
 elif [ "$KEY_MISSING" = true ]; then
@@ -146,12 +147,15 @@ if [[ "$MILVUS_URI" != http* ]] && [[ "$MILVUS_URI" != tcp* ]] && [[ "$MILVUS_UR
   echo $! > "$INDEX_PIDFILE"
 fi
 
-# Always include status in systemMessage
-json_status=$(_json_encode_str "$status")
+# Keep routine status quiet; surface only errors, warnings, or actionable hints.
+status_field=""
+if [ "$status" != "$normal_status" ]; then
+  status_field="\"systemMessage\": $(_json_encode_str "$status")"
+fi
 
 # If memory dir has no .md files, nothing to inject
 if [ ! -d "$MEMORY_DIR" ] || ! ls "$MEMORY_DIR"/*.md &>/dev/null; then
-  echo "{\"systemMessage\": $json_status}"
+  echo "{$status_field}"
   exit 0
 fi
 
@@ -169,7 +173,7 @@ fi
 
 if [ -n "$context" ]; then
   json_context=$(_json_encode_str "$context")
-  echo "{\"systemMessage\": $json_status, \"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": $json_context}}"
+  echo "{${status_field:+$status_field, }\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": $json_context}}"
 else
-  echo "{\"systemMessage\": $json_status}"
+  echo "{$status_field}"
 fi

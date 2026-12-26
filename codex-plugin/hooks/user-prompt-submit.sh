@@ -18,4 +18,5 @@ if ! memsearch_available; then
   exit 0
 fi
 
-echo '{"systemMessage": "[memsearch] Recall available if needed"}'
+# Keep the capability reminder in model context instead of the visible hook log.
+echo '{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "Use the memory-recall skill when the request benefits from past decisions or project history."}}'
