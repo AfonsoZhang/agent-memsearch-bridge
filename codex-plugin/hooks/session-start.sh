@@ -75,38 +75,14 @@ if [ -n "$REQUIRED_KEY" ] && [ -z "${!REQUIRED_KEY:-}" ]; then
   fi
 fi
 
-# Check PyPI for a newer version. The lookup is cached, so a slow or
-# unreachable index does not delay every session start.
-UPDATE_HINT=""
-if [ -n "$VERSION" ]; then
-  LATEST=$(_pypi_latest_version)
-  if [ -n "$LATEST" ] && _version_gt "$LATEST" "$VERSION"; then
-    # Detect install method to suggest the right upgrade command.
-    _MS_BIN=$(command -v memsearch 2>/dev/null || echo "")
-    _MS_REAL=""
-    if [ -n "$_MS_BIN" ]; then
-      _MS_REAL=$(_resolve_symlinks "$_MS_BIN")
-    fi
-    if [ "${MEMSEARCH_CMD[0]:-}" = "uvx" ]; then
-      UPGRADE_CMD="uvx --upgrade --from 'memsearch[onnx]' memsearch --version"
-    elif [[ "$_MS_REAL" == *"uv/tools"* ]]; then
-      UPGRADE_CMD="uv tool upgrade memsearch"
-    elif [[ "$_MS_REAL" == *"/pipx/venvs/memsearch/"* ]] || { command -v pipx &>/dev/null && pipx list 2>/dev/null | grep -Eq "package memsearch([ ,]|$)"; }; then
-      UPGRADE_CMD="pipx upgrade memsearch"
-    else
-      UPGRADE_CMD="pip install --upgrade memsearch"
-    fi
-    UPDATE_HINT=" | UPDATE: v${LATEST} available — run: ${UPGRADE_CMD}"
-  fi
-fi
-
-# Build status line: version | provider/model | milvus | optional update/error
+# Project update notices are handled by local-hooks/update_notice.py.
+# Build status line: version | provider/model | milvus | optional error
 VERSION_TAG="${VERSION:+ v${VERSION}}"
 COLLECTION_HINT=""
 if [ -n "$EFFECTIVE_COLLECTION" ]; then
   COLLECTION_HINT=" | collection: ${EFFECTIVE_COLLECTION}"
 fi
-status="[memsearch${VERSION_TAG}] embedding: ${PROVIDER}/${MODEL:-unknown} | milvus: ${MILVUS_URI:-unknown}${COLLECTION_HINT}${UPDATE_HINT}"
+status="[memsearch${VERSION_TAG}] embedding: ${PROVIDER}/${MODEL:-unknown} | milvus: ${MILVUS_URI:-unknown}${COLLECTION_HINT}"
 if [ "$CORE_COMPATIBLE" != true ]; then
   status+=" | ERROR: installed memsearch CLI is incompatible; --default-collection support is required"
 elif [ "$KEY_MISSING" = true ]; then
